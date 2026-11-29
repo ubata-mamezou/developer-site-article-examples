@@ -39,7 +39,7 @@ jobs:
       issues: write
     uses: ./.github/workflows/_audit-fix.yml
     with:
-      project: consider_extend-relation
+      project: ${{ matrix.project }}
       node-version: ${{ inputs.node-version }}
       branch-prefix: automation-fix/audit-fix_${{ matrix.project }}
       auto-minor: ${{ inputs.auto-minor }}
