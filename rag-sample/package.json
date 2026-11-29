@@ -17,7 +17,8 @@
     "format": "biome format --write src/",
     "lint": "biome lint src/",
     "check": "biome check --write src/",
-    "test": "node --import tsx --test"
+    "test": "node --import tsx --test test/retrieval.test.mjs",
+    "test:local": "node --import tsx --test"
   },
   "dependencies": {
     "@google/genai": "3.6.1",
