@@ -33,7 +33,8 @@ jobs:
           - mcp-server_http
           - mcp-server_stdio
           - rag-sample
-          - yalc
+          - yalc/packages/math-utils
+          - yalc/demo-app
     permissions:
       contents: write
       issues: write
