@@ -98,7 +98,8 @@ test("Issue候補を検証し、既存Issueと同一実行内の重複を作ら�
       assert.notEqual(init?.method, "POST");
       return Response.json([{ body: issueMarker(candidate) }]);
     };
-    await publishIssues([candidate], "https://api.github.com", "owner/repo", "token", existingFetch);
+    await publishIssues([{ ...candidate, summary: "修正版は公開済みですが、待機期間内です。" }],
+      "https://api.github.com", "owner/repo", "token", existingFetch);
   } finally {
     f.cleanup();
   }
@@ -399,7 +400,53 @@ test("安全なパッチ版がないadvisoryだけをIssue候補にする", () =
   assert.equal(missing.length, 1);
   assert.equal(missing[0].identifier, "CVE-2026-1234");
   assert.match(missing[0].summary, /1\.2\.3/);
+  assert.match(missing[0].summary, /修正版候補 1\.3\.0 が公開されています/);
+  const noFix = findAuditIssues("project", report, lock, () => ["1.2.3", "1.2.4"]);
+  assert.match(noFix[0].summary, /修正版は一覧に見つかりません/);
   assert.deepEqual(findAuditIssues("project", report, lock, () => ["1.2.5", "2.0.0"]), []);
+});
+
+test("待機期間内の修正版はマイナー・パッチのどちらでも公開済みと表示する", () => {
+  for (const version of ["7.1.0", "7.0.7"]) {
+    const report = {
+      vulnerabilities: {
+        "cross-spawn": {
+          via: [{ source: 1250823, url: "https://github.com/advisories/GHSA-ghv9-86vm-4v8m", range: `>=7.0.0 <${version}` }],
+          nodes: ["node_modules/cross-spawn"],
+          fixBlockedByReleaseAge: { version, before: "2026-11-24T00:00:00Z" },
+        },
+      },
+    };
+    const lock = { packages: { "node_modules/cross-spawn": { version: "7.0.6" } } };
+    const candidates = findAuditIssues("mcp-agent-bridge", report, lock, () => {
+      throw new Error("npmが待機中の修正候補を示している場合、バージョン一覧の取得は不要");
+    });
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].identifier, "GHSA-GHV9-86VM-4V8M");
+    assert.equal(candidates[0].summary,
+      `修正候補 ${version} は公開されていますが、公開後の待機期間内のため取り込みを保留しています。`);
+    report.vulnerabilities["cross-spawn"].fixBlockedByReleaseAge.before = "invalid";
+    assert.throws(() => findAuditIssues("mcp-agent-bridge", report, lock, () => []), /公開後待機情報が不正/);
+  }
+});
+
+test("既存Issueが次のページにあっても翌日の同一脆弱性を重複作成しない", async () => {
+  const candidate: IssueCandidate = {
+    kind: "vulnerability", project: "mcp-agent-bridge", package: "cross-spawn",
+    identifier: "GHSA-GHV9-86VM-4V8M", summary: "公開後の待機期間内です。",
+  };
+  const urls: string[] = [];
+  const existingFetch: typeof fetch = async (url, init) => {
+    assert.notEqual(init?.method, "POST");
+    urls.push(String(url));
+    return Response.json(urls.length === 1
+      ? Array.from({ length: 100 }, () => ({ body: null }))
+      : [{ body: issueMarker(candidate) }]);
+  };
+  await publishIssues([candidate], "https://api.github.com", "owner/repo", "token", existingFetch);
+  assert.equal(urls.length, 2);
+  assert.ok(urls[0].includes("state=open"));
+  assert.ok(urls[1].endsWith("page=2"));
 });
 
 test("インストール済みバージョンを特定できない場合は未確認のIssue候補にする", () => {
