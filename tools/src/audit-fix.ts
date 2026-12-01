@@ -12,7 +12,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       if (result.status === "unresolved") throw new Error(result.reason);
       const changed = result.status === "changed";
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
-      console.log(changed ? "修正候補を作成しました。" : "脆弱性は検出されませんでした。");
+      console.log(changed ? "修正候補を作成しました。" : "取り込み可能な変更はありません。");
     } else if (mode === "apply") {
       const { applyCandidate } = await import("./npm-apply.ts");
       applyCandidate(project, patchFile);

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
 import { assertTestsRan, parseAuditResult } from "./npm-commands.ts";
 import { setupMockNpm } from "./mock-npm-setup.ts";
 import { runRepair, type RepairSteps } from "./repair-flow.ts";
@@ -13,6 +16,7 @@ import { publishIssues } from "./issue-publisher.ts";
 import { findAuditIssues } from "./npm-audit-issues.ts";
 import { planOutdated } from "./npm-outdated.ts";
 import { assertManifestChanges } from "./npm-project.ts";
+import { assertNoNewVulnerabilities, auditFindings } from "./npm-audit-policy.ts";
 
 const script = fileURLToPath(new URL("./audit-fix.ts", import.meta.url));
 
@@ -53,6 +57,7 @@ function apply(f: Fixture, project: string, patchFile: string) {
 
 function prepareWithFakeNpm(
   f: Fixture, failAfterFix: boolean, project = "project", auditClean = false, updatesFile?: string, unresolved = false,
+  environment: NodeJS.ProcessEnv = {},
 ) {
   const bin = path.join(f.temp, "bin");
   setupMockNpm(bin);
@@ -66,6 +71,7 @@ function prepareWithFakeNpm(
       ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`,
       FAIL_AFTER_FIX: failAfterFix ? "1" : "0", AUDIT_CLEAN: auditClean ? "1" : "0",
       MOCK_FIX_UNRESOLVED: unresolved ? "1" : "0",
+      ...environment,
     },
   });
   return { result, patch };
@@ -149,6 +155,216 @@ test("監査修正が未解決でもoutdated更新と合わせて再監査を通
     assert.equal(JSON.parse(readFileSync(manifest, "utf8")).dependencies.library, "1.3.0");
     assert.match(readFileSync(patch, "utf8"), /project\/package-lock\.json/);
   } finally {
+    f.cleanup();
+  }
+});
+
+function auditWith(...sources: number[]) {
+  return {
+    metadata: { vulnerabilities: { total: sources.length ? 1 : 0 } },
+    vulnerabilities: sources.length ? {
+      example: {
+        severity: "high", nodes: ["node_modules/example"],
+        via: sources.map((source) => ({ source, severity: "high", range: "<2.0.0" })),
+      },
+    } : {},
+  };
+}
+
+test("残存件数ではなくadvisory・影響箇所・深刻度で監査の悪化を判定する", () => {
+  const baseline = auditFindings(auditWith(1, 2));
+  assert.doesNotThrow(() => assertNoNewVulnerabilities(baseline, auditWith(2)));
+  assert.doesNotThrow(() => assertNoNewVulnerabilities(baseline, auditWith()));
+  assert.throws(() => assertNoNewVulnerabilities(baseline, auditWith(3)), /脆弱性の追加/);
+  const worse = auditWith(1);
+  worse.vulnerabilities.example!.severity = "critical";
+  assert.throws(() => assertNoNewVulnerabilities(baseline, worse), /深刻度の上昇/);
+  const moved = auditWith(1);
+  moved.vulnerabilities.example!.nodes.push("node_modules/parent/node_modules/example");
+  assert.throws(() => assertNoNewVulnerabilities(baseline, moved), /脆弱性の追加/);
+  assert.throws(() => auditFindings({ metadata: { vulnerabilities: { total: 1 } } }), /一覧が不正/);
+});
+
+test("一部の脆弱性が残っても取り込める修正の差分を保存する", () => {
+  const f = fixture();
+  try {
+    const { result, patch } = prepareWithFakeNpm(f, false, "project", false, undefined, true, {
+      MOCK_AUDIT_BEFORE: JSON.stringify(auditWith(1, 2)),
+      MOCK_AUDIT_AFTER: JSON.stringify(auditWith(2)),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /脆弱性が1件残っています/);
+    assert.match(readFileSync(patch, "utf8"), /project\/package-lock\.json/);
+    assert.equal(JSON.parse(readFileSync(path.join(f.repo, "project", "package.json"), "utf8")).version, "1.0.1");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("待機中などで修正差分がなければ変更なしで終了し脆弱性未検出とは表示しない", () => {
+  const f = fixture();
+  try {
+    const outputs = path.join(f.temp, "outputs");
+    const { result, patch } = prepareWithFakeNpm(f, false, "project", false, undefined, true, {
+      MOCK_FIX_NO_CHANGE: "1", GITHUB_OUTPUT: outputs,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /取り込み可能な変更はありません/);
+    assert.doesNotMatch(result.stdout, /脆弱性は検出されませんでした/);
+    assert.match(result.stderr, /脆弱性が1件残っています/);
+    assert.equal(readFileSync(outputs, "utf8"), "changed=false\n");
+    assert.equal(f.git("status", "--porcelain"), "");
+    assert.throws(() => readFileSync(patch), { code: "ENOENT" });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("更新後に別の脆弱性が出た場合は件数が同じでも差分を保存しない", () => {
+  const f = fixture();
+  try {
+    const { result, patch } = prepareWithFakeNpm(f, false, "project", false, undefined, true, {
+      MOCK_AUDIT_AFTER: JSON.stringify(auditWith(2)),
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /脆弱性の追加/);
+    assert.throws(() => readFileSync(patch), { code: "ENOENT" });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("実npmは待機日数を守り、修正可能・待機中・修正版なしが混在しても処理できる", { timeout: 300_000 }, async () => {
+  const f = fixture();
+  const server = createServer();
+  const tarballs = new Map<string, Buffer>();
+  const packuments = new Map<string, object>();
+  const unknownRequests: string[] = [];
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const registry = `http://127.0.0.1:${address.port}`;
+    const config = path.join(f.temp, "empty.npmrc");
+    writeFileSync(config, "");
+    const environment = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+        !/^npm_config_/i.test(name) && name !== "NODE_TEST_CONTEXT")),
+      NPM_CONFIG_REGISTRY: registry, NPM_CONFIG_CACHE: path.join(f.temp, "cache"),
+      NPM_CONFIG_USERCONFIG: config, NPM_CONFIG_GLOBALCONFIG: path.join(f.temp, "global.npmrc"),
+      NPM_CONFIG_MIN_RELEASE_AGE: "7", NPM_CONFIG_MIN_RELEASE_AGE_EXCLUDE: "",
+      NPM_CONFIG_FORCE: "false", NPM_CONFIG_BEFORE: "", NPM_CONFIG_AUDIT_LEVEL: "info",
+      NPM_CONFIG_UPDATE_NOTIFIER: "false", NPM_CONFIG_FETCH_RETRIES: "0",
+      GITHUB_OUTPUT: path.join(f.temp, "outputs"),
+    };
+    const run = (command: string, args: string[], cwd: string) => new Promise<{
+      status: number | null; stdout: string; stderr: string;
+    }>((resolve, reject) => {
+      const child = spawn(command, args, {
+        cwd, env: environment, shell: process.platform === "win32" && command === "npm.cmd",
+        timeout: 120_000,
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.once("error", reject);
+      child.once("close", (status) => resolve({ status, stdout, stderr }));
+    });
+    server.on("request", (request, response) => {
+      const url = request.url ?? "";
+      if (request.method === "POST" && url === "/-/npm/v1/security/advisories/bulk") {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+          const body = Buffer.concat(chunks);
+          const requested = JSON.parse((request.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body).toString());
+          const report = Object.fromEntries(["eligible", "waiting", "unfixed"].flatMap((name, index) =>
+            requested[name]?.includes("1.0.0") ? [[name, [{
+              id: index + 1, title: `test ${name}`, url: `https://example.invalid/advisory/${index + 1}`,
+              severity: "high", vulnerable_versions: "<1.0.1",
+            }]]] : []));
+          response.setHeader("Content-Type", "application/json");
+          response.end(JSON.stringify(report));
+        });
+        return;
+      }
+      const tarball = tarballs.get(url);
+      if (tarball) {
+        response.end(tarball);
+        return;
+      }
+      const packument = packuments.get(url);
+      response.setHeader("Content-Type", "application/json");
+      if (packument) {
+        response.end(JSON.stringify(packument));
+        return;
+      }
+      unknownRequests.push(`${request.method} ${url}`);
+      response.statusCode = 404;
+      response.end('{"error":"Not found"}');
+    });
+    const packages: Record<string, object> = {};
+    for (const [name, releases] of Object.entries({
+      eligible: [["1.0.0", 30], ["1.0.1", 8], ["1.0.2", 1]],
+      waiting: [["1.0.0", 30], ["1.0.1", 1]],
+      unfixed: [["1.0.0", 30]],
+    } satisfies Record<string, [string, number][]>)) {
+      const source = path.join(f.temp, name);
+      mkdirSync(source);
+      const versions: Record<string, object> = {};
+      const time: Record<string, string> = {};
+      for (const [version, days] of releases) {
+        writeFileSync(path.join(source, "package.json"), JSON.stringify({ name, version }));
+        const packed = await run(process.platform === "win32" ? "npm.cmd" : "npm",
+          ["pack", "--ignore-scripts", "--offline", "--json"], source);
+        assert.equal(packed.status, 0, packed.stderr);
+        const tarball = readFileSync(path.join(source, `${name}-${version}.tgz`));
+        const url = `/${name}/-/${name}-${version}.tgz`;
+        tarballs.set(url, tarball);
+        const dist = { tarball: `${registry}${url}`, integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}` };
+        versions[version] = { name, version, dist };
+        time[version] = new Date(Date.now() - days * 86_400_000).toISOString();
+        if (version === "1.0.0") packages[`node_modules/${name}`] = { version, resolved: dist.tarball, integrity: dist.integrity };
+      }
+      packuments.set(`/${name}`, { name, versions, time, "dist-tags": { latest: releases.at(-1)![0] } });
+    }
+    const project = path.join(f.repo, "project");
+    const dependencies = { eligible: "^1.0.0", waiting: "^1.0.0", unfixed: "^1.0.0" };
+    const manifest = { name: "example", version: "1.0.0", scripts: { build: "node --version", test: "node --test check.cjs" }, dependencies };
+    writeFileSync(path.join(project, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+    writeFileSync(path.join(project, "package-lock.json"), JSON.stringify({
+      name: "example", version: "1.0.0", lockfileVersion: 3,
+      packages: { "": manifest, ...packages },
+    }, null, 2) + "\n");
+    writeFileSync(path.join(project, "check.cjs"), "require('node:test')('example', () => {});\n");
+    writeFileSync(path.join(project, ".gitignore"), "node_modules/\n");
+    f.git("add", "project");
+    f.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "registry fixture");
+    const patch = path.join(f.temp, "real.patch");
+    const prepared = await run(process.execPath, [script, "prepare", "project", patch], f.repo);
+    assert.equal(prepared.status, 0, prepared.stdout + prepared.stderr);
+    const lockFile = path.join(project, "package-lock.json");
+    const updated = JSON.parse(readFileSync(lockFile, "utf8"));
+    assert.equal(updated.packages["node_modules/eligible"].version, "1.0.1");
+    assert.equal(updated.packages["node_modules/waiting"].version, "1.0.0");
+    assert.equal(updated.packages["node_modules/unfixed"].version, "1.0.0");
+    assert.equal(updated.version, "1.0.1");
+    assert.ok(readFileSync(patch).length > 0);
+    f.git("add", "project");
+    f.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "accepted fixes");
+    const unchangedPatch = path.join(f.temp, "unchanged.patch");
+    const unchanged = await run(process.execPath, [script, "prepare", "project", unchangedPatch], f.repo);
+    assert.equal(unchanged.status, 0, unchanged.stdout + unchanged.stderr);
+    assert.match(unchanged.stdout, /取り込み可能な変更はありません/);
+    assert.equal(f.git("status", "--porcelain"), "");
+    assert.throws(() => readFileSync(unchangedPatch), { code: "ENOENT" });
+    assert.deepEqual(unknownRequests, []);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    });
     f.cleanup();
   }
 });
@@ -285,7 +501,7 @@ test("修正フローは検知・修正・検証後に候補を保存する", ()
   const steps: RepairSteps<string> = {
     prepare: () => { calls.push("prepare"); return "candidate"; },
     detect: (context) => { calls.push(`detect:${context}`); return { status: "needs-repair" }; },
-    repair: (context) => { calls.push(`repair:${context}`); },
+    repair: (context) => { calls.push(`repair:${context}`); return "changed"; },
     verify: (context) => { calls.push(`verify:${context}`); },
     save: (context) => { calls.push(`save:${context}`); },
   };
@@ -298,7 +514,7 @@ test("変更不要または未解決の場合は修正や保存を行わない",
   const steps: RepairSteps<void> = {
     prepare: () => { calls.push("prepare"); },
     detect: () => ({ status: "clean" }),
-    repair: () => { calls.push("repair"); },
+    repair: () => { calls.push("repair"); return "changed"; },
     verify: () => { calls.push("verify"); },
     save: () => { calls.push("save"); },
   };
@@ -307,6 +523,10 @@ test("変更不要または未解決の場合は修正や保存を行わない",
   steps.detect = () => ({ status: "unresolved", reason: "確認が必要です" });
   assert.deepEqual(runRepair(steps), { status: "unresolved", reason: "確認が必要です" });
   assert.deepEqual(calls, ["prepare", "prepare"]);
+  steps.detect = () => ({ status: "needs-repair" });
+  steps.repair = () => { calls.push("repair"); return "unchanged"; };
+  assert.deepEqual(runRepair(steps), { status: "unchanged" });
+  assert.deepEqual(calls, ["prepare", "prepare", "prepare", "repair"]);
 });
 
 test("修正や検証の失敗時は候補を保存しない", () => {
@@ -314,7 +534,7 @@ test("修正や検証の失敗時は候補を保存しない", () => {
   const steps: RepairSteps<void> = {
     prepare: () => {},
     detect: () => ({ status: "needs-repair" }),
-    repair: () => { calls.push("repair"); },
+    repair: () => { calls.push("repair"); return "changed"; },
     verify: () => { calls.push("verify"); throw new Error("検証失敗"); },
     save: () => { calls.push("save"); },
   };

@@ -11,7 +11,7 @@ export type RepairResult =
 export type RepairSteps<Context> = {
   prepare: () => Context;
   detect: (context: Context) => Detection;
-  repair: (context: Context) => void;
+  repair: (context: Context) => "changed" | "unchanged";
   verify: (context: Context) => void;
   save: (context: Context) => void;
 };
@@ -21,7 +21,7 @@ export function runRepair<Context>(steps: RepairSteps<Context>): RepairResult {
   const detection = steps.detect(context);
   if (detection.status === "clean") return { status: "unchanged" };
   if (detection.status === "unresolved") return detection;
-  steps.repair(context);
+  if (steps.repair(context) === "unchanged") return { status: "unchanged" };
   steps.verify(context);
   steps.save(context);
   return { status: "changed" };

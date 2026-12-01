@@ -12,8 +12,20 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function auditReport(clean: boolean): Record<string, unknown> {
+  return {
+    metadata: { vulnerabilities: { total: clean ? 0 : 1 } },
+    vulnerabilities: clean ? {} : {
+      example: {
+        severity: "high", nodes: ["node_modules/example"],
+        via: [{ source: 1, range: "<2.0.0", severity: "high" }],
+      },
+    },
+  };
+}
+
 if (args[0] === "audit" && args[1] === "fix") {
-  writeFileSync("package-lock.json", updated);
+  if (process.env.MOCK_FIX_NO_CHANGE !== "1") writeFileSync("package-lock.json", updated);
   const remaining = process.env.MOCK_FIX_UNRESOLVED === "1" ? 1 : 0;
   console.log(JSON.stringify({ audit: { metadata: { vulnerabilities: { total: remaining } } } }));
   process.exitCode = remaining === 0 ? 0 : 1;
@@ -33,8 +45,13 @@ if (args[0] === "audit" && args[1] === "fix") {
   writeFileSync("package-lock.json", `${JSON.stringify(lock, null, 2)}\n`);
 } else if (args[0] === "audit" && args[1] === "--json") {
   const clean = fixed || process.env.AUDIT_CLEAN === "1";
-  console.log(JSON.stringify({ metadata: { vulnerabilities: { total: clean ? 0 : 1 } } }));
-  process.exitCode = clean ? 0 : 1;
+  const custom = fixed ? process.env.MOCK_AUDIT_AFTER : process.env.MOCK_AUDIT_BEFORE;
+  const report: unknown = custom ? JSON.parse(custom) : auditReport(clean);
+  if (!isObject(report) || !isObject(report.metadata) || !isObject(report.metadata.vulnerabilities)) {
+    throw new Error("模擬監査の結果が不正です。");
+  }
+  console.log(JSON.stringify(report));
+  process.exitCode = report.metadata.vulnerabilities.total === 0 ? 0 : 1;
 } else if (args[0] === "test") {
   if (fixed && process.env.FAIL_AFTER_FIX === "1") {
     console.error("模擬テスト失敗");

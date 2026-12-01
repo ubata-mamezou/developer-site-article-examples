@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import * as semver from "semver";
 import { assertChanges, git } from "./git-repository.ts";
 import { createNpmCommands, type NpmCommands } from "./npm-commands.ts";
+import { assertNoNewVulnerabilities, auditFindings, type AuditFindings } from "./npm-audit-policy.ts";
 import {
   assertManifestChanges, assertUpdatedDependencies, assertVersions, isObject, readTrackedJson,
   validateProject, type NpmProject,
@@ -14,6 +15,11 @@ function buildAndTest(npm: NpmCommands): void {
   npm.install();
   npm.build();
   npm.test();
+}
+
+function reportRemaining(project: string, total: number): void {
+  if (total === 0) return;
+  console.warn(`${project}: 脆弱性が${total}件残っています。公開後の待機期間・修正版の有無・依存制約などにより取り込めない修正は保留します。`);
 }
 
 function validateCandidate(candidate: NpmProject, policy: UpdatePolicy): void {
@@ -63,6 +69,7 @@ export function prepare(project: string, patchFile: string, updatesFile?: string
   const policy = policyFromEnvironment();
   const updates = updatesFile ? readUpdates(updatesFile) : [];
   let vulnerabilities = 0;
+  let baseline: AuditFindings = new Map();
   return runRepair<NpmProject>({
     prepare: () => {
       const candidate = validateProject(project);
@@ -71,25 +78,29 @@ export function prepare(project: string, patchFile: string, updatesFile?: string
       return candidate;
     },
     detect: () => {
-      vulnerabilities = npm.audit();
+      const audit = npm.auditReport();
+      baseline = auditFindings(audit.report);
+      vulnerabilities = audit.total;
       return vulnerabilities === 0 && updates.length === 0 ? { status: "clean" } : { status: "needs-repair" };
     },
     repair: (candidate) => {
       if (vulnerabilities > 0) {
         const remaining = npm.fix();
         assertChanges([candidate.lock]);
-        if (remaining > 0 && updates.length === 0) {
-          throw new Error(`${project}: npm audit fixで脆弱性が残っています。`);
-        }
+        reportRemaining(project, remaining);
       }
       if (updateDependencies(candidate, updates, policy)) npm.updateLock();
-      if (!assertChanges([candidate.manifest, candidate.lock])) throw new Error(`${project}: 修正候補に変更がありません。`);
+      if (!assertChanges([candidate.manifest, candidate.lock])) return "unchanged";
       npm.incrementPatch();
       validateCandidate(candidate, policy);
+      return "changed";
     },
     verify: (candidate) => {
       buildAndTest(npm);
-      if (npm.audit() !== 0) throw new Error(`${project}: 脆弱性が残っています。`);
+      const audit = npm.auditReport();
+      // 待機中・修正版なしの残存は許容するが、新たなリスクは公開しない。
+      assertNoNewVulnerabilities(baseline, audit.report);
+      reportRemaining(project, audit.total);
       validateCandidate(candidate, policy);
     },
     save: ({ manifest, lock }) => {
