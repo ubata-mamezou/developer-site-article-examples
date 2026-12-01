@@ -21,12 +21,15 @@ function isCandidate(value: unknown): value is IssueCandidate {
     && !/[\r\n\x00-\x1f]/.test(value.summary);
 }
 
-export function readCandidates(file: string): IssueCandidate[] {
+export function readCandidates(file: string, expectedProject?: string): IssueCandidate[] {
   const contents = readFileSync(file, "utf8");
   if (Buffer.byteLength(contents) > 1024 * 1024) throw new Error("Issue候補がサイズ上限を超えています。");
   const value: unknown = JSON.parse(contents);
   if (!Array.isArray(value) || value.length > 200 || !value.every(isCandidate)) {
     throw new Error("Issue候補の形式が不正です。");
+  }
+  if (expectedProject !== undefined && value.some((candidate) => candidate.project !== expectedProject)) {
+    throw new Error(`Issue候補に対象外のプロジェクトが含まれています: ${expectedProject}`);
   }
   return value;
 }

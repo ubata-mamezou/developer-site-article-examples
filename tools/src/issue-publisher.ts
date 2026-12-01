@@ -68,9 +68,9 @@ export async function publishIssues(
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   try {
-    const file = process.argv[2];
-    if (!file) throw new Error("Issue候補ファイルを指定してください。");
-    await publishIssues(readCandidates(file), process.env.GITHUB_API_URL ?? "", process.env.GITHUB_REPOSITORY ?? "",
+    const [file, project] = process.argv.slice(2);
+    if (!file || !project) throw new Error("Issue候補ファイルと対象プロジェクトを指定してください。");
+    await publishIssues(readCandidates(file, project), process.env.GITHUB_API_URL ?? "", process.env.GITHUB_REPOSITORY ?? "",
       process.env.GITHUB_TOKEN ?? "");
   } catch (error) {
     console.error(`エラー: ${error instanceof Error ? error.message : String(error)}`);

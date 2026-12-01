@@ -45,11 +45,15 @@ GitHub Actionsの「npm audit fix」を既定ブランチから手動実行し�
 
 ジョブの分離は書き込み権限を修正・テスト処理に渡さないための対策であり、生成されたlockfileやテスト結果の信頼性を保証するものではない。書き込みジョブではnpmインストールやテスト対象コードを実行しない。`contents: write`自体を専用ブランチに限定することはできないため、保護ブランチへのpushを防ぐルールを別途確認する。
 
+Issue候補・修正差分の受け渡しは、アップロードしたステップの`artifact-id`をジョブ出力経由で渡し、ダウンロード時に`artifact-ids`で指定する。同名の成果物があるmatrix実行でも、別プロジェクトの成果物を名前で取得しない。IDが空または不正な場合は、全件ダウンロードへフォールバックせず停止する。Issue作成CLIには対象プロジェクトも渡し、候補内に別プロジェクトが含まれる場合はGitHub APIを呼ぶ前に停止する。
+
 ブランチの作成・pushはローカルの複合Actionに分離している。呼び出し側でcheckout、認証、作成対象コミットを準備する。既存ブランチを検出した場合は停止するが、確認とpushの間の競合は別途考慮が必要。
 
 脆弱性のIssueは、npm監査に`fixBlockedByReleaseAge`が含まれる場合、示された修正候補を「公開済みだが待機期間内」として追跡する。この情報がない場合は、advisoryの影響範囲と、設定されたレジストリのバージョン一覧を照合する。同じメジャー・マイナーに範囲外のパッチ版がない場合は、別系列の修正版候補が公開済みか、修正版自体が一覧に見つからないかを区別して記述する。待機情報のない結果から待機中とは推測しない。CVEが監査結果に含まれない場合はGHSAまたはnpm advisory IDを使う。インストール済みバージョンが特定できない場合は未確認として扱う。レジストリの一覧やadvisoryが完全である保証はなく、範囲外でも安全性は保証されない。関連するライブラリ側Issueの自動調査は未実装。
 
 Issueは候補を作成した時点の情報であり、後続の更新により解消している場合もある。重複確認は本文のハッシュマーカーで行い、キーは種類・対象プロジェクト・パッケージ・識別子。説明文や検出日は含めないため、翌日に同じ脆弱性を検出したり、説明文が変わったりしてもオープンIssueがあれば新規作成しない。既存本文の自動更新は行わない。マーカーを削除した場合やIssueを閉じた場合は、新規作成される可能性がある。重複確認と作成の間には競合時間窓があり、外部からの同時作成は防げない。releaseブランチの作成は今回の対象外。
+
+2026-12-01のmatrix実行では、異なるプロジェクトのIssue作成ジョブが同じ名前の成果物を取得し、同じマーカーのIssueを重複作成した。マーカー照合は複数ジョブ間の排他制御ではない。成果物IDによる受け渡し・候補の対象照合と、既存のプロジェクト単位のworkflow concurrencyを併用する。既存の重複Issueの自動クローズは行わない。
 
 `GITHUB_TOKEN`によるpushは通常のpushイベントのworkflowを起動しない。後日PRを作成してレビュー・CIを確認する。push直前に既定ブランチの更新を確認するが、その後にも更新される可能性があるため、PRでも最新ベースとの整合を確認する。
 
@@ -99,3 +103,4 @@ npm test --prefix tools
 * [GitHub Actionsのセキュリティ](https://docs.github.com/en/actions/reference/security/secure-use)
 * [GitHub Actionsの料金](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 * [npmの公開後待機設定](https://docs.npmjs.com/cli/v11/using-npm/config#min-release-age)
+* [成果物IDによるダウンロード](https://github.com/actions/download-artifact/tree/v8#download-artifacts-by-id)

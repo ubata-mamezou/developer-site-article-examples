@@ -105,6 +105,33 @@ test("Issue候補を検証し、既存Issueと同一実行内の重複を作ら�
   }
 });
 
+test("並列プロジェクト間でIssue候補が取り違えられた場合はGitHub APIを呼ぶ前に停止する", () => {
+  const f = fixture();
+  try {
+    const candidate: IssueCandidate = {
+      kind: "vulnerability", project: "mcp-server_http", package: "cross-spawn",
+      identifier: "GHSA-GHV9-86VM-4V8M", summary: "修正版の確認が必要です。",
+    };
+    const file = path.join(f.temp, "issues.json");
+    writeCandidates(file, [candidate]);
+    assert.deepEqual(readCandidates(file, "mcp-server_http"), [candidate]);
+    assert.throws(() => readCandidates(file, "mcp-agent-bridge"), /対象外のプロジェクト/);
+    const publisher = fileURLToPath(new URL("./issue-publisher.ts", import.meta.url));
+    const result = spawnSync(process.execPath, [publisher, file, "mcp-agent-bridge"], {
+      cwd: f.repo, encoding: "utf8",
+      env: { ...process.env, GITHUB_API_URL: "", GITHUB_REPOSITORY: "", GITHUB_TOKEN: "" },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /対象外のプロジェクト/);
+    assert.doesNotMatch(result.stderr, /接続情報/);
+    const missingProject = spawnSync(process.execPath, [publisher, file], { cwd: f.repo, encoding: "utf8" });
+    assert.notEqual(missingProject.status, 0);
+    assert.match(missingProject.stderr, /対象プロジェクトを指定/);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("outdatedのpeer依存を更新・検証し、禁止設定では差分適用を拒否する", () => {
   const f = fixture();
   try {
