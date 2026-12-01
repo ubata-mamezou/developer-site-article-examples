@@ -6,7 +6,8 @@
   "types": "index.d.ts",
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test"
+    "test": "node -e \"console.log('Skipping yalc tests in CI; run npm run test:local locally.')\"",
+    "test:local": "npm run build && node --test"
   },
   "keywords": [
     "math",

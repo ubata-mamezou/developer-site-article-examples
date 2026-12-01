@@ -68,10 +68,16 @@ yalc push
 
 ## テスト
 
-デモアプリのテストは、yalcでパッケージを追加する前でも実行できます。
-ローカルのmath-utilsを一時ディレクトリにビルドして動作を確認します。
+CIの`npm test`ではyalcのテストをスキップします。ローカルでは次のコマンドで実行できます。
+
+```bash
+cd packages/math-utils
+npm run test:local
+```
+
+デモアプリのテストは、yalcでパッケージを追加した状態で実行します。
 
 ```bash
 cd demo-app
-npm test
+npm run test:local
 ```

@@ -1,8 +1,9 @@
-import { EmbedContentResponse, GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type EmbedContentResponse } from "@google/genai";
 import dotenv from "dotenv";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline/promises";
+import { fileURLToPath } from "node:url";
 
 // 環境変数の読み込み
 dotenv.config();
@@ -12,12 +13,6 @@ const DEFAULT_DOCUMENT_PATH = "resources/work-rules.context.txt";
 const DEFAULT_PROMPT_PATH = "resources/work-rules.prompt.txt";
 const RETRIEVAL_TOP_N = 2;
 const RELATIVE_SCORE_MARGIN = 0.05;
-if (!process.env.GEMINI_API_KEY) {
-  throw new Error("GEMINI_API_KEY が設定されていません。.env を確認してください。");
-}
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 type PromptOption = {
   label: string;
   query: string;
@@ -34,6 +29,12 @@ type ScoredContent = {
 };
 
 async function main() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY が設定されていません。.env を確認してください。");
+  }
+  const ai = new GoogleGenAI({ apiKey });
+
   const instructionPath = process.argv[2] ?? "";
   const documentPath = resolveDocumentPath(process.argv[3]);
   const promptPath = resolvePromptPath(process.argv[4]);
@@ -45,12 +46,16 @@ async function main() {
 
   // ドキュメントのベクトル化
   const documents = await loadDocumentsFromFile(documentPath);
-  const vectorizedDoc: number[][] = await embedAndVectorizedContents(LLM_MODEL_EMBEDDED, documents);
+  const vectorizedDoc: number[][] = await embedAndVectorizedContents(
+    ai,
+    LLM_MODEL_EMBEDDED,
+    documents,
+  );
 
   // クエリのベクトル化
   const prompts = await loadPromptsFromFile(promptPath);
   const query = await selectPrompt(prompts);
-  const vectorizedQuery: number[] = await embedAndVectorizedContent(LLM_MODEL_EMBEDDED, query);
+  const vectorizedQuery: number[] = await embedAndVectorizedContent(ai, LLM_MODEL_EMBEDDED, query);
 
   // 類似度計算
   const scoredContents: ScoredContent[] = documents.map((doc, index) => {
@@ -94,7 +99,9 @@ ${query}`;
   });
 }
 
-main().catch(console.error);
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch(console.error);
+}
 
 /**
  * ドキュメントファイルの解決
@@ -311,7 +318,11 @@ export function parseInstructionBlock(instructionBlock: string): InstructionOpti
  * @param content Embed対象の文字列
  * @returns {@link EmbedContentResponse}
  */
-async function embedContent(model: string, content: string): Promise<EmbedContentResponse> {
+async function embedContent(
+  ai: GoogleGenAI,
+  model: string,
+  content: string,
+): Promise<EmbedContentResponse> {
   return await ai.models.embedContent({ model, contents: content });
 }
 
@@ -322,8 +333,12 @@ async function embedContent(model: string, content: string): Promise<EmbedConten
  * @param content Embed対象の文字列
  * @returns 埋め込みベクトル
  */
-async function embedAndVectorizedContent(model: string, content: string): Promise<number[]> {
-  return extractValues(await embedContent(model, content));
+async function embedAndVectorizedContent(
+  ai: GoogleGenAI,
+  model: string,
+  content: string,
+): Promise<number[]> {
+  return extractValues(await embedContent(ai, model, content));
 }
 
 /**
@@ -333,10 +348,14 @@ async function embedAndVectorizedContent(model: string, content: string): Promis
  * @param contents Embed対象の文字列配列
  * @returns 埋め込みベクトル
  */
-async function embedAndVectorizedContents(model: string, contents: string[]): Promise<number[][]> {
+async function embedAndVectorizedContents(
+  ai: GoogleGenAI,
+  model: string,
+  contents: string[],
+): Promise<number[][]> {
   const res = await Promise.all(
     contents.map(async (doc) => {
-      return await embedAndVectorizedContent(model, doc);
+      return await embedAndVectorizedContent(ai, model, doc);
     }),
   );
   return res;

@@ -103,11 +103,14 @@ npm run start -- resources/novel.inspection.txt resources/novel.context.txt reso
 npm run build
 npm run lint
 npm run check
+npm run test:local
 ```
 
 - `npm run build`: フォーマットと TypeScript コンパイル
 - `npm run lint`: Biome による静的チェック
 - `npm run check`: 整形 + lint をまとめて実行
+- `npm test`: APIキーを必要としないテストを実行します（CI用）
+- `npm run test:local`: ローカルですべてのテストを実行します
 
 ---
 

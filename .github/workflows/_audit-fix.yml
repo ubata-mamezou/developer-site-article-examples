@@ -4,26 +4,32 @@ on:
   workflow_call:
     inputs:
       project:
+        description: npmプロジェクトのリポジトリ相対パス（テスト実行時は無視）
         required: false
         default: mcp-auth
         type: string
       node-version:
+        description: 使用するNode.jsのバージョン
         required: false
         default: "26"
         type: string
       test-run:
+        description: テスト用npmと専用フィクスチャで実行する
         required: false
         default: false
         type: boolean
       branch-prefix:
+        description: 作成するブランチ名のprefix（公開リポジトリでは公開されます）
         required: false
         default: automation/audit-fix
         type: string
       auto-minor:
+        description: マイナー更新を自動対応する
         required: false
         default: true
         type: boolean
       auto-patch:
+        description: パッチ更新を自動対応する
         required: false
         default: true
         type: boolean
@@ -31,7 +37,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: audit-fix-${{ github.repository }}
+  group: audit-fix-${{ github.repository }}-${{ inputs.project }}
   cancel-in-progress: false
 
 jobs:

@@ -1,4 +1,3 @@
-// ※LLMへの接続をモックに差し替えられる実装になってないため、テストはすべてスキップしています
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -9,7 +8,7 @@ import {
   serialSortedContents,
 } from "../src/index.ts";
 
-test.skip("parses prompt and instruction blocks", () => {
+test("parses prompt and instruction blocks", () => {
   assert.deepEqual(parsePromptBlock("  Label\n  First line\nSecond line  "), {
     label: "Label",
     query: "First line\nSecond line",
@@ -25,12 +24,12 @@ test.skip("parses prompt and instruction blocks", () => {
   });
 });
 
-test.skip("calculates cosine similarity and handles a zero vector", () => {
+test("calculates cosine similarity and handles a zero vector", () => {
   assert.equal(cosineSimilarity([1, 0], [1, 0]), 1);
   assert.equal(cosineSimilarity([0, 0], [1, 0]), 0);
 });
 
-test.skip("selects top documents within the relative score margin", () => {
+test("selects top documents within the relative score margin", () => {
   const scoredContents = [
     { doc: "lower", score: 0.7 },
     { doc: "best", score: 0.95 },
