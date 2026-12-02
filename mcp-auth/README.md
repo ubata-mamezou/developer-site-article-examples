@@ -52,7 +52,7 @@ docker compose up -d
   * Audienceなし検証用: `mcp-demo-no-audience-client`, `mcp-demo-no-audience-client-secret`
   * Audience不一致検証用: `mcp-demo-diff-audience-client`, `mcp-demo-diff-audience-client-secret`（`mcp:diff-audience`を付与）
 
-> [NOTE]
+> [!NOTE]
 > これらの値はローカル検証用の固定デモ設定です。  
 > 実際の運用環境では`client_secret`はSecret機能を利用してコード上にもってはいけません。
 
