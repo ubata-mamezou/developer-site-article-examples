@@ -1,6 +1,6 @@
 {
   "name": "rag-sample",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "LLMを使ったサンプル",
   "keywords": [
     "llm"
@@ -26,8 +26,8 @@
     "ts-node": "^10.9.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
-    "@types/node": "26.6.6",
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "26.6.7",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   }
