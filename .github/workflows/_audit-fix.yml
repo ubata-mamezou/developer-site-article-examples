@@ -71,6 +71,17 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           package-manager-cache: false
+      - name: 成果物の識別キーを生成
+        id: artifact-key
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: |
+          node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { appendFileSync } from "node:fs";
+            const hash = createHash("sha256").update(process.env.PROJECT).digest("hex");
+            appendFileSync(process.env.GITHUB_OUTPUT, `key=${hash}-${process.env.GITHUB_RUN_ATTEMPT}\n`);
+          '
       - name: ツールの型チェックとテスト
         run: |
           npm ci --prefix tools --ignore-scripts --no-audit --no-fund
@@ -101,7 +112,7 @@ jobs:
         if: steps.issues.outputs.issues == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: audit-issues
+          name: audit-issues-${{ steps.artifact-key.outputs.key }}
           path: ${{ runner.temp }}/audit-issues.json
           if-no-files-found: error
           retention-days: 1
@@ -120,7 +131,7 @@ jobs:
         if: steps.repair.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: audit-fix-patch
+          name: audit-fix-patch-${{ steps.artifact-key.outputs.key }}
           path: ${{ runner.temp }}/audit-fix.patch
           if-no-files-found: error
           retention-days: 1
