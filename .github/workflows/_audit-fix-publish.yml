@@ -24,6 +24,13 @@ on:
       patch-artifact-id:
         required: true
         type: string
+    outputs:
+      branch:
+        description: 作成したブランチ名
+        value: ${{ jobs.publish.outputs.branch }}
+      commit:
+        description: 作成したコミットID
+        value: ${{ jobs.publish.outputs.commit }}
 
 permissions: {}
 
@@ -33,6 +40,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      branch: ${{ steps.created.outputs.branch }}
+      commit: ${{ steps.record.outputs.commit }}
     steps:
       - name: ベースコミットを取得
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,8 +93,34 @@ jobs:
           git commit -m "$message" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
       - name: 専用ブランチを作成
+        id: created
         uses: ./.github/actions/create-branch
         with:
           branch: ${{ steps.candidate.outputs.branch }}
           base-branch: ${{ github.event.repository.default_branch }}
           base-sha: ${{ github.sha }}
+      - name: 作成結果を記録
+        id: record
+        env:
+          PROJECT: ${{ inputs.project }}
+          BRANCH: ${{ steps.created.outputs.branch }}
+        run: |
+          git rev-parse HEAD > "$RUNNER_TEMP/audit-commit"
+          echo "commit=$(cat "$RUNNER_TEMP/audit-commit")" >> "$GITHUB_OUTPUT"
+          node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
+            const { PROJECT: project, BRANCH: branch, RUNNER_TEMP: temp, GITHUB_RUN_ATTEMPT: attempt } = process.env;
+            const commit = readFileSync(`${temp}/audit-commit`, "utf8").trim();
+            const key = createHash("sha256").update(project).digest("hex");
+            writeFileSync(`${temp}/audit-branch.json`, JSON.stringify({ project, branch, commit }));
+            appendFileSync(process.env.GITHUB_OUTPUT, `artifact=audit-branch-${key}-attempt-${attempt}\n`);
+          '
+      - name: 作成結果を保存
+        if: ${{ !inputs.test-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.record.outputs.artifact }}
+          path: ${{ runner.temp }}/audit-branch.json
+          if-no-files-found: error
+          retention-days: 1

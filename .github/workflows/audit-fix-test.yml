@@ -18,5 +18,6 @@ jobs:
       issues: write
     uses: ./.github/workflows/_audit-fix.yml
     with:
+      project: "dummy"
       node-version: ${{ inputs.node-version }}
       test-run: true

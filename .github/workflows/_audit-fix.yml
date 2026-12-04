@@ -5,8 +5,7 @@ on:
     inputs:
       project:
         description: npmプロジェクトのリポジトリ相対パス（テスト実行時は無視）
-        required: false
-        default: mcp-auth
+        required: true
         type: string
       node-version:
         description: 使用するNode.jsのバージョン
@@ -33,6 +32,13 @@ on:
         required: false
         default: true
         type: boolean
+    outputs:
+      branch:
+        description: 作成したブランチ名（変更がない場合は空）
+        value: ${{ jobs.publish.outputs.branch }}
+      commit:
+        description: 作成したコミットID（変更がない場合は空）
+        value: ${{ jobs.publish.outputs.commit }}
 
 permissions: {}
 

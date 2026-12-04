@@ -105,6 +105,158 @@ test("Issue候補を検証し、既存Issueと同一実行内の重複を作ら�
   }
 });
 
+test("試行用の統合は複数ブランチをmainに反映して削除し、変更されたブランチを拒否する", () => {
+  const f = fixture();
+  try {
+    mkdirSync(path.join(f.repo, "second"));
+    for (const file of ["package.json", "package-lock.json"]) {
+      copyFileSync(path.join(f.repo, "project", file), path.join(f.repo, "second", file));
+    }
+    f.git("add", "second");
+    f.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "second project");
+    const base = f.git("rev-parse", "HEAD").trim();
+    const remote = path.join(f.temp, "remote.git");
+    execFileSync("git", ["init", "--bare", "-q", remote]);
+    f.git("remote", "add", "origin", remote);
+    f.git("push", "-q", "origin", "HEAD:refs/heads/main");
+    const records = path.join(f.temp, "records");
+    mkdirSync(records);
+    const commits = new Map<string, string>();
+    for (const project of ["project", "second"]) {
+      const branch = `updates/${project}-123-1`;
+      f.git("switch", "--detach", base);
+      f.git("switch", "-c", branch);
+      for (const file of ["package.json", "package-lock.json"]) {
+        const target = path.join(f.repo, project, file);
+        writeFileSync(target, readFileSync(target, "utf8").replaceAll("1.0.0", "1.0.1"));
+      }
+      f.git("add", project);
+      f.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "update");
+      const commit = f.git("rev-parse", "HEAD").trim();
+      commits.set(project, commit);
+      f.git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+      const dir = path.join(records, project);
+      mkdirSync(dir);
+      writeFileSync(path.join(dir, "audit-branch.json"), JSON.stringify({ project, branch, commit }));
+    }
+    f.git("switch", "--detach", base);
+    const script = fileURLToPath(new URL("./audit-branches.ts", import.meta.url));
+    const env = { ...process.env, GITHUB_SHA: base, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
+    const firstRecord = path.join(records, "project", "audit-branch.json");
+    const originalRecord = readFileSync(firstRecord, "utf8");
+    writeFileSync(firstRecord, JSON.stringify({
+      project: "project", branch: "updates/project-123-1", commit: "0".repeat(40),
+    }));
+    const changed = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.notEqual(changed.status, 0);
+    assert.match(changed.stderr, /ブランチが作成後に変更/);
+    assert.equal(f.git("ls-remote", "--heads", "origin", "refs/heads/main").split(/\s+/)[0], base);
+    writeFileSync(firstRecord, originalRecord);
+    const premature = spawnSync(process.execPath, [script, "delete", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.notEqual(premature.status, 0);
+    assert.notEqual(f.git("ls-remote", "--heads", "origin", "refs/heads/updates/project-123-1").trim(), "");
+    const merged = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.equal(merged.status, 0, merged.stderr);
+    assert.match(readFileSync(path.join(f.repo, "project", "package.json"), "utf8"), /1\.0\.1/);
+    assert.match(readFileSync(path.join(f.repo, "second", "package.json"), "utf8"), /1\.0\.1/);
+    const main = f.git("ls-remote", "--heads", "origin", "refs/heads/main").split(/\s+/)[0];
+    assert.equal(main, f.git("rev-parse", "HEAD").trim());
+    for (const project of ["project", "second"]) {
+      const branch = `updates/${project}-123-1`;
+      assert.notEqual(f.git("ls-remote", "--heads", "origin", `refs/heads/${branch}`).trim(), "");
+      f.git("merge-base", "--is-ancestor", commits.get(project)!, main);
+    }
+    const deleteRepo = path.join(f.temp, "delete-repo");
+    execFileSync("git", ["clone", "-q", "--branch", "main", remote, deleteRepo]);
+    execFileSync("git", ["switch", "--detach", base], { cwd: deleteRepo });
+    writeFileSync(firstRecord, JSON.stringify({
+      project: "project", branch: "updates/project-123-1", commit: "0".repeat(40),
+    }));
+    const changedBeforeDelete = spawnSync(process.execPath, [script, "delete", records], { cwd: deleteRepo, encoding: "utf8", env });
+    assert.notEqual(changedBeforeDelete.status, 0);
+    assert.match(changedBeforeDelete.stderr, /ブランチが変更されたため削除しません/);
+    writeFileSync(firstRecord, originalRecord);
+    const deleted = spawnSync(process.execPath, [script, "delete", records], { cwd: deleteRepo, encoding: "utf8", env });
+    assert.equal(deleted.status, 0, deleted.stderr);
+    for (const project of ["project", "second"]) {
+      assert.equal(f.git("ls-remote", "--heads", "origin",
+        `refs/heads/updates/${project}-123-1`).trim(), "");
+    }
+    const branch = "updates/project-123-1";
+    f.git("push", "-q", "origin", `${commits.get("project")}:refs/heads/${branch}`);
+    f.git("switch", "--detach", base);
+    const outdated = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.notEqual(outdated.status, 0);
+    assert.match(outdated.stderr, /mainが更新/);
+    assert.notEqual(f.git("ls-remote", "--heads", "origin", `refs/heads/${branch}`).trim(), "");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("試行用統合では成果物なしは変更なし、誤ったブランチ名は停止する", () => {
+  const f = fixture();
+  try {
+    const records = path.join(f.temp, "records");
+    mkdirSync(records);
+    const script = fileURLToPath(new URL("./audit-branches.ts", import.meta.url));
+    const env = { ...process.env, GITHUB_SHA: f.git("rev-parse", "HEAD").trim(),
+      GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
+    const empty = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.equal(empty.status, 0, empty.stderr);
+    assert.match(empty.stdout, /統合するブランチはありません/);
+    writeFileSync(path.join(records, "audit-branch.json"),
+      JSON.stringify({ project: "project", branch: "main", commit: env.GITHUB_SHA }));
+    const invalid = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /ブランチ情報が不正/);
+    writeFileSync(path.join(records, "audit-branch.json"),
+      JSON.stringify({ project: "project", branch: "bad name", commit: env.GITHUB_SHA }));
+    const invalidRef = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.notEqual(invalidRef.status, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("ブランチ削除が失敗した場合はmainに反映済みであることを保持して失敗する", () => {
+  const f = fixture();
+  try {
+    const base = f.git("rev-parse", "HEAD").trim();
+    const remote = path.join(f.temp, "remote.git");
+    execFileSync("git", ["init", "--bare", "-q", remote]);
+    execFileSync("git", ["--git-dir", remote, "config", "receive.denyDeletes", "true"]);
+    f.git("remote", "add", "origin", remote);
+    f.git("push", "-q", "origin", "HEAD:refs/heads/main");
+    const branch = "automation-fix/audit-fix_project-123-1";
+    f.git("switch", "-c", branch);
+    for (const file of ["package.json", "package-lock.json"]) {
+      const target = path.join(f.repo, "project", file);
+      writeFileSync(target, readFileSync(target, "utf8").replaceAll("1.0.0", "1.0.1"));
+    }
+    f.git("add", "project");
+    f.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "update");
+    const commit = f.git("rev-parse", "HEAD").trim();
+    f.git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    f.git("switch", "--detach", base);
+    const records = path.join(f.temp, "records");
+    mkdirSync(records);
+    writeFileSync(path.join(records, "audit-branch.json"), JSON.stringify({ project: "project", branch, commit }));
+    const script = fileURLToPath(new URL("./audit-branches.ts", import.meta.url));
+    const env = { ...process.env, GITHUB_SHA: base, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
+    const merged = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.equal(merged.status, 0, merged.stderr);
+    const result = spawnSync(process.execPath, [script, "delete", records], { cwd: f.repo, encoding: "utf8", env });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /main反映後にブランチの削除が失敗/);
+    const main = f.git("ls-remote", "--heads", "origin", "refs/heads/main").split(/\s+/)[0];
+    f.git("merge-base", "--is-ancestor", commit, main);
+    assert.equal(f.git("ls-remote", "--heads", "origin", `refs/heads/${branch}`).split(/\s+/)[0], commit);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("並列プロジェクト間でIssue候補が取り違えられた場合はGitHub APIを呼ぶ前に停止する", () => {
   const f = fixture();
   try {
