@@ -1,6 +1,6 @@
 {
   "name": "mcp-server_http",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "MCP Server HTTP (Streamable) example implementation",
   "main": "dist/index.js",
   "type": "module",
@@ -26,7 +26,7 @@
   },
   "devDependencies": {
     "@types/express": "5.0.6",
-    "@types/node": "26.6.7",
+    "@types/node": "26.6.11",
     "typescript": "7.0.2"
   },
   "overrides": {
