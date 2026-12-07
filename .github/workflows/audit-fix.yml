@@ -87,3 +87,26 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/audit-branches"
           node tools/src/audit-branches.ts delete "$RUNNER_TEMP/audit-branches"
+
+  reconcile-after-merge:
+    name: マージ後の解消済みIssueを回収
+    needs: merge-auto-fixes
+    if: ${{ needs.merge-auto-fixes.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - consider_extend-relation
+          - mcp-auth
+          - mcp-agent-bridge
+          - mcp-server_http
+          - mcp-server_stdio
+          - rag-sample
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/_audit-issue-close.yml
+    with:
+      project: ${{ matrix.project }}
+      node-version: 26
+      scope: after-merge

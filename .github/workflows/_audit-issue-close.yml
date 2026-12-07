@@ -1,0 +1,128 @@
+name: npm vulnerability issue reconciliation
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: 監査対象のnpmプロジェクトのリポジトリ相対パス
+        required: true
+        type: string
+      node-version:
+        description: 監査とIssueクローズに使用するNode.jsのバージョン
+        required: true
+        type: string
+      scope:
+        description: 同一プロジェクトの監査成果物を実行用途ごとに区別する識別子
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  audit:
+    name: 既定ブランチを監査
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      # 監査対象の既定ブランチのコミットID
+      commit: ${{ steps.checkout.outputs.commit }}
+      # 監査結果のアーティファクトID
+      artifact-id: ${{ steps.report.outputs.artifact-id }}
+    steps:
+      - name: 既定ブランチを取得
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Node.jsを準備
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: 監査結果を取得
+        env:
+          PROJECT: ${{ inputs.project }}
+          NPM_CONFIG_AUDIT_LEVEL: info
+          NPM_CONFIG_FORCE: "false"
+        run: |
+          set -eu
+          node --input-type=module -e '
+            import { trackedProjectFiles } from "./tools/src/git-repository.ts";
+            import { readFileSync } from "node:fs";
+            import { assertAuditableLock } from "./tools/src/issue-close.ts";
+            const [, lock] = trackedProjectFiles(process.env.PROJECT, ["package.json", "package-lock.json"]);
+            assertAuditableLock(JSON.parse(readFileSync(lock, "utf8")));
+          '
+          cd "$PROJECT"
+          status=0
+          npm audit --json --audit-level=info --include=prod --include=dev --include=optional --include=peer > "$RUNNER_TEMP/audit-report.json" || status=$?
+          cd "$GITHUB_WORKSPACE"
+          AUDIT_STATUS="$status" node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { parseAuditReport } from "./tools/src/npm-commands.ts";
+            import { auditIdentities } from "./tools/src/issue-close.ts";
+            const stdout = readFileSync(`${process.env.RUNNER_TEMP}/audit-report.json`, "utf8");
+            const { report } = parseAuditReport(process.env.PROJECT, { stdout, status: Number(process.env.AUDIT_STATUS) });
+            auditIdentities(report);
+          '
+      - name: 成果物の識別キーを生成
+        id: key
+        env:
+          PROJECT: ${{ inputs.project }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { appendFileSync } from "node:fs";
+            const key = createHash("sha256").update(JSON.stringify([process.env.PROJECT, process.env.SCOPE])).digest("hex");
+            appendFileSync(process.env.GITHUB_OUTPUT, `key=${key}\n`);
+          '
+      - name: 監査結果を保存
+        id: report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-close-${{ steps.key.outputs.key }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/audit-report.json
+          if-no-files-found: error
+          retention-days: 1
+
+  close:
+    name: 解消済みIssueをクローズ
+    needs: audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: 監査時点のコードを取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.audit.outputs.commit }}
+          persist-credentials: false
+      - name: Node.jsを準備
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: 監査結果のアーティファクトIDを確認
+        env:
+          ARTIFACT_ID: ${{ needs.audit.outputs.artifact-id }}
+        run: |
+          if ! [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "監査結果のアーティファクトIDが不正です。" >&2
+            exit 1
+          fi
+      - name: 監査結果を取得
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.audit.outputs.artifact-id }}
+          path: ${{ runner.temp }}/audit-close
+      - name: 解消済みIssueをクローズ
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROJECT: ${{ inputs.project }}
+          COMMIT: ${{ needs.audit.outputs.commit }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node tools/src/issue-close.ts "$RUNNER_TEMP/audit-close/audit-report.json" "$PROJECT" "$COMMIT" "$DEFAULT_BRANCH"

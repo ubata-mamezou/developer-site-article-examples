@@ -17,8 +17,71 @@ import { findAuditIssues } from "./npm-audit-issues.ts";
 import { planOutdated } from "./npm-outdated.ts";
 import { assertManifestChanges } from "./npm-project.ts";
 import { assertNoNewVulnerabilities, auditFindings } from "./npm-audit-policy.ts";
+import { assertAuditableLock, closeResolved } from "./issue-close.ts";
 
 const script = fileURLToPath(new URL("./audit-fix.ts", import.meta.url));
+
+test("監査結果とIssueの脆弱性IDを照合し解消分のみクローズする", async () => {
+  const commit = "a".repeat(40);
+  const issue = (number: number, project: string, identifier: string) => {
+    const candidate: IssueCandidate = { kind: "vulnerability", project, package: "cross-spawn", identifier, summary: "" };
+    return { number, title: "[vulnerability] cross-spawn", user: { login: "github-actions[bot]" },
+      body: `${issueMarker(candidate)}\n\n対象: \`${project}\`\n\nパッケージ: \`cross-spawn\`\n\n識別子: \`${identifier}\`` };
+  };
+  const issues = [issue(1, "project", "GHSA-AAAA-BBBB-CCCC"), issue(2, "project", "GHSA-DDDD-EEEE-FFFF"),
+    issue(3, "other", "GHSA-AAAA-BBBB-CCCC"), issue(4, "project", "CVE-2026-12345")];
+  const report = { auditReportVersion: 2, metadata: { vulnerabilities: { total: 1 } }, vulnerabilities: {
+    "cross-spawn": { nodes: ["node_modules/cross-spawn"], via: [
+      { source: 123, title: "vulnerability", url: "https://github.com/advisories/GHSA-dddd-eeee-ffff" },
+    ] },
+  } };
+  const patches: string[] = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "PATCH") { patches.push(url); return Response.json({}); }
+    if (url.includes("/git/ref/")) return Response.json({ object: { sha: commit } });
+    return Response.json(issues);
+  };
+  await closeResolved(report, "project", commit, "main", "https://api.github.com", "owner/repo", "token", fakeFetch);
+  assert.deepEqual(patches, ["https://api.github.com/repos/owner/repo/issues/1"]);
+  const staleFetch: typeof fetch = async (input, init) => {
+    if (init?.method === "PATCH") throw new Error("PATCHは禁止");
+    if (String(input).includes("/git/ref/")) return Response.json({ object: { sha: "b".repeat(40) } });
+    return Response.json(issues);
+  };
+  await assert.rejects(() => closeResolved(report, "project", commit, "main",
+    "https://api.github.com", "owner/repo", "token", staleFetch), /既定ブランチが更新/);
+  await assert.rejects(() => closeResolved({ ...report, vulnerabilities: {} }, "project", commit, "main",
+    "https://api.github.com", "owner/repo", "token", fakeFetch), /脆弱性一覧が不正/);
+});
+
+test("Issueの全ページを取得してから解消済みをクローズし、監査やAPIの異常では停止する", async () => {
+  const commit = "a".repeat(40);
+  const candidate: IssueCandidate = {
+    kind: "vulnerability", project: "project", package: "cross-spawn", identifier: "GHSA-AAAA-BBBB-CCCC", summary: "",
+  };
+  const issue = { number: 101, title: "[vulnerability] cross-spawn", user: { login: "github-actions[bot]" },
+    body: `${issueMarker(candidate)}\n対象: \`project\`\nパッケージ: \`cross-spawn\`\n識別子: \`${candidate.identifier}\`` };
+  const report = { auditReportVersion: 2, metadata: { vulnerabilities: { total: 0 } }, vulnerabilities: {} };
+  const requests: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    requests.push(`${init?.method ?? "GET"} ${url}`);
+    if (init?.method === "PATCH") return Response.json({});
+    if (url.includes("/git/ref/")) return Response.json({ object: { sha: commit } });
+    if (new URL(url).searchParams.get("page") === "1") return Response.json(Array.from({ length: 100 }, () => ({})));
+    return Response.json([issue]);
+  };
+  await closeResolved(report, "project", commit, "main", "https://api.github.com", "owner/repo", "token", fetcher);
+  assert.ok(requests.findIndex((entry) => entry.includes("page=2")) < requests.findIndex((entry) => entry.startsWith("PATCH")));
+  const failing: typeof fetch = async () => new Response(null, { status: 500 });
+  await assert.rejects(() => closeResolved(report, "project", commit, "main",
+    "https://api.github.com", "owner/repo", "token", failing), /HTTP 500/);
+  await assert.rejects(() => closeResolved({ ...report, error: {} }, "project", commit, "main",
+    "https://api.github.com", "owner/repo", "token", fetcher), /脆弱性一覧が不正/);
+  assert.throws(() => assertAuditableLock({ lockfileVersion: 3, packages: { "": {}, "node_modules/foo": {} } }),
+    /監査できない依存関係/);
+});
 
 function fixture() {
   const temp = mkdtempSync(path.join(tmpdir(), "audit-fix-test-"));
