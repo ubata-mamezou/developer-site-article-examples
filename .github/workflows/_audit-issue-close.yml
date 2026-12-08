@@ -48,25 +48,12 @@ jobs:
           NPM_CONFIG_FORCE: "false"
         run: |
           set -eu
-          node --input-type=module -e '
-            import { trackedProjectFiles } from "./tools/src/git-repository.ts";
-            import { readFileSync } from "node:fs";
-            import { assertAuditableLock } from "./tools/src/issue-close.ts";
-            const [, lock] = trackedProjectFiles(process.env.PROJECT, ["package.json", "package-lock.json"]);
-            assertAuditableLock(JSON.parse(readFileSync(lock, "utf8")));
-          '
+          node tools/src/cli/validate-audit-input.ts "$PROJECT"
           cd "$PROJECT"
           status=0
           npm audit --json --audit-level=info --include=prod --include=dev --include=optional --include=peer > "$RUNNER_TEMP/audit-report.json" || status=$?
           cd "$GITHUB_WORKSPACE"
-          AUDIT_STATUS="$status" node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            import { parseAuditReport } from "./tools/src/npm-commands.ts";
-            import { auditIdentities } from "./tools/src/issue-close.ts";
-            const stdout = readFileSync(`${process.env.RUNNER_TEMP}/audit-report.json`, "utf8");
-            const { report } = parseAuditReport(process.env.PROJECT, { stdout, status: Number(process.env.AUDIT_STATUS) });
-            auditIdentities(report);
-          '
+          node tools/src/cli/validate-audit-report.ts "$PROJECT" "$RUNNER_TEMP/audit-report.json" "$status"
       - name: 成果物の識別キーを生成
         id: key
         env:
@@ -125,4 +112,4 @@ jobs:
           PROJECT: ${{ inputs.project }}
           COMMIT: ${{ needs.audit.outputs.commit }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: node tools/src/issue-close.ts "$RUNNER_TEMP/audit-close/audit-report.json" "$PROJECT" "$COMMIT" "$DEFAULT_BRANCH"
+        run: node tools/src/cli/close-issues.ts "$RUNNER_TEMP/audit-close/audit-report.json" "$PROJECT" "$COMMIT" "$DEFAULT_BRANCH"

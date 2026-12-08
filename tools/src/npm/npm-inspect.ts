@@ -1,15 +1,12 @@
-import { appendFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { assertChanges } from "./git-repository.ts";
-import { writeCandidates } from "./issue-candidates.ts";
+import { assertChanges } from "../git/git-repository.ts";
+import { writeCandidates } from "../github/issue/issue-candidates.ts";
 import { findAuditIssues } from "./npm-audit-issues.ts";
 import { createNpmCommands } from "./npm-commands.ts";
 import { planOutdated, writeUpdates } from "./npm-outdated.ts";
 import { policyFromEnvironment } from "./npm-policy.ts";
 import { readTrackedJson, validateProject } from "./npm-project.ts";
 
-function inspect(project: string, issueFile: string, updatesFile: string): void {
+export function inspect(project: string, issueFile: string, updatesFile: string): number {
   const { manifest, lock } = validateProject(project);
   const npm = createNpmCommands(project);
   npm.install();
@@ -28,17 +25,5 @@ function inspect(project: string, issueFile: string, updatesFile: string): void 
   candidates.push(...outdated.issues);
   writeCandidates(issueFile, candidates);
   writeUpdates(updatesFile, outdated.updates);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `issues=${candidates.length > 0}\n`);
-  console.log(`Issue候補: ${candidates.length}件`);
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  try {
-    const [project, issueFile, updatesFile] = process.argv.slice(2);
-    if (!project || !issueFile || !updatesFile) throw new Error("プロジェクトと候補ファイルを指定してください。");
-    inspect(project, issueFile, updatesFile);
-  } catch (error) {
-    console.error(`エラー: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-  }
+  return candidates.length;
 }

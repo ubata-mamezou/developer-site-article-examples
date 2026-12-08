@@ -1,5 +1,5 @@
 import * as semver from "semver";
-import { isObject, type JsonObject } from "./json.ts";
+import { isObject, type JsonObject } from "../json.ts";
 
 const severities = ["info", "low", "moderate", "high", "critical"];
 export type AuditFindings = Map<string, number>;

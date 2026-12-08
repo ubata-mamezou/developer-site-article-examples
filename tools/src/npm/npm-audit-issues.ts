@@ -1,6 +1,6 @@
 import * as semver from "semver";
-import { isObject, type JsonObject } from "./json.ts";
-import type { IssueCandidate } from "./issue-candidates.ts";
+import { isObject, type JsonObject } from "../json.ts";
+import type { IssueCandidate } from "../github/issue/issue-candidates.ts";
 
 type Advisory = { identifier: string; range: string };
 

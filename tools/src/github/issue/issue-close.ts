@@ -1,8 +1,5 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { issueMarker, type IssueCandidate } from "./issue-candidates.ts";
-import { isObject, type JsonObject } from "./json.ts";
+import { isObject, type JsonObject } from "../../json.ts";
 
 type Finding = { package: string; identifiers: Set<string> };
 
@@ -117,19 +114,5 @@ export async function closeResolved(
     }
     await request(`${endpoint}/issues/${target.number}`, { method: "PATCH", body: JSON.stringify({ state: "closed" }) });
     console.log(`解消済みIssueをクローズ: #${target.number} (${commit})`);
-  }
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  try {
-    const [file, project, commit, branch] = process.argv.slice(2);
-    if (!file || !project || !commit || !branch) throw new Error("監査結果と対象を指定してください。");
-    const report: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (!isObject(report)) throw new Error("npm監査のJSONが不正です。");
-    await closeResolved(report, project, commit, branch, process.env.GITHUB_API_URL ?? "",
-      process.env.GITHUB_REPOSITORY ?? "", process.env.GITHUB_TOKEN ?? "");
-  } catch (error) {
-    console.error(`エラー: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
   }
 }

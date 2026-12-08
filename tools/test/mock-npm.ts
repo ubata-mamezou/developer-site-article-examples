@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import * as semver from "semver";
-import { dependencySections, simpleVersionSpec } from "./npm-policy.ts";
+import { dependencySections, simpleVersionSpec } from "../src/npm/npm-policy.ts";
 
 const args = process.argv.slice(2);
 const original = readFileSync("package-lock.json", "utf8");

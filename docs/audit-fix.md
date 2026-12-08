@@ -99,19 +99,38 @@ npm test --prefix tools
 
 ### コードの責務
 
-* `tools/src/audit-fix.ts`: 実行モードの受付と結果出力。
-* `tools/src/git-repository.ts`: Git操作、対象パスと変更ファイルの検査。
+* `tools/src/cli/`: ワークフローから呼び出す入口。引数・環境変数の受付、結果・エラーの出力を担う。
+* `tools/src/git/git-repository.ts`: Git操作、対象パスと変更ファイルの検査。
 * `tools/src/repair-flow.ts`: 準備・検知・修正・検証・保存の順序と停止条件。実際の処理は呼び出し側から渡す。
-* `tools/src/npm-project.ts`: npmプロジェクトの対象・依存関係・バージョンの検証。
-* `tools/src/npm-commands.ts`: npmコマンド実行、監査結果とテスト結果の検証。
-* `tools/src/npm-audit-policy.ts`: 更新前後の監査結果の比較。既存の残存を許容し、新たな脆弱性・影響箇所や深刻度の上昇を拒否する。
-* `tools/src/npm-inspect.ts`・`npm-audit-issues.ts`・`npm-outdated.ts`: 監査・outdatedの分析と候補作成。
-* `tools/src/npm-policy.ts`: 許可する依存バージョンの形式と更新範囲。
-* `tools/src/npm-repair.ts`: npmにおける修正フローの組み立て。
-* `tools/src/npm-apply.ts`: npmの候補差分の検証と適用。書き込みジョブでは修正処理を読み込まない。
-* `tools/src/issue-candidates.ts`・`issue-publisher.ts`: Issue候補の検査と重複確認・作成。
+* `tools/src/npm/npm-project.ts`: npmプロジェクトの対象・依存関係・バージョンの検証。
+* `tools/src/npm/npm-commands.ts`: npmコマンド実行、監査結果とテスト結果の検証。
+* `tools/src/npm/npm-audit-policy.ts`: 更新前後の監査結果の比較。既存の残存を許容し、新たな脆弱性・影響箇所や深刻度の上昇を拒否する。
+* `tools/src/npm/npm-inspect.ts`・`npm-audit-issues.ts`・`npm-outdated.ts`: 監査・outdatedの分析と候補作成。
+* `tools/src/npm/npm-policy.ts`: 許可する依存バージョンの形式と更新範囲。
+* `tools/src/npm/npm-repair.ts`: npmにおける修正フローの組み立て。
+* `tools/src/npm/npm-apply.ts`: npmの候補差分の検証と適用。書き込みジョブでは修正処理を読み込まない。
+* `tools/src/github/issue/issue-candidates.ts`・`issue-publisher.ts`: Issue候補の検査と重複確認・作成。
+* `tools/src/github/issue/issue-close.ts`: 監査結果とIssueを照合し、解消済みIssueをクローズする。
+* `tools/src/github/audit-branches.ts`: 試行環境の修正ブランチを統合・削除する。
+* `tools/test/`: テストと、ローカルおよびワークフローのテスト実行で共用する模擬npm。
 
 共通フローは変更あり・変更なし・未解決を区別し、例外発生時は後続処理を実行しない。npmの修正・監査の失敗は例外として停止する。
+
+### ワークフローからのCLI
+
+各コマンドはリポジトリのルートから`node tools/src/cli/<コマンド>`で実行する。エラー時は標準エラーに理由を出力し、終了コードを非ゼロにする。
+
+| コマンド | 引数（順序どおり） | 主な環境変数 | 結果 |
+|---|---|---|---|
+| `npm-inspect.ts` | プロジェクト、Issue候補ファイル、更新候補ファイル | `GITHUB_OUTPUT`、`AUTO_MINOR`、`AUTO_PATCH`、npm設定 | 候補ファイル、`issues`出力、件数ログ |
+| `audit-fix.ts` | `prepare`または`apply`、プロジェクト、差分ファイル、更新候補ファイル（prepare時） | `GITHUB_OUTPUT`、`AUTO_MINOR`、`AUTO_PATCH`、npm設定 | prepareは差分と`changed`出力、applyは差分を適用 |
+| `validate-audit-input.ts` | プロジェクト | なし | Git管理対象とlockfileを検証 |
+| `validate-audit-report.ts` | プロジェクト、監査結果ファイル、npm auditの終了コード | なし | 監査結果と脆弱性識別子を検証 |
+| `publish-issues.ts` | Issue候補ファイル、プロジェクト | `GITHUB_API_URL`、`GITHUB_REPOSITORY`、`GITHUB_TOKEN` | Issueの重複確認・作成 |
+| `close-issues.ts` | 監査結果ファイル、プロジェクト、監査時のコミット、既定ブランチ | `GITHUB_API_URL`、`GITHUB_REPOSITORY`、`GITHUB_TOKEN` | 解消済みIssueをクローズ |
+| `audit-branches.ts` | `merge`または`delete`、ブランチ成果物ディレクトリ | `GITHUB_SHA`（merge時） | 試行環境のブランチを統合または削除 |
+
+`GITHUB_OUTPUT`指定時の出力はGitHub Actionsのstep output用ファイルに追記する。npm設定にはワークフローで指定する公開後待機期間などが含まれる。模擬npmの準備はテスト用入口として`tools/test/mock-npm-setup.ts`を使用する。
 
 現在実装している対象はnpmのみ。pnpm、Maven、pip、GitHub Actionsは未対応であり、対象ごとのファイルや検証方法を確認した上で追加する。共通フローがすべての対象に適合するとは限らない。
 

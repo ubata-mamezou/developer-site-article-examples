@@ -1,13 +1,13 @@
 import { writeFileSync } from "node:fs";
 import * as semver from "semver";
-import { assertChanges, git } from "./git-repository.ts";
+import { assertChanges, git } from "../git/git-repository.ts";
 import { createNpmCommands, type NpmCommands } from "./npm-commands.ts";
 import { assertNoNewVulnerabilities, auditFindings, type AuditFindings } from "./npm-audit-policy.ts";
 import {
   assertManifestChanges, assertUpdatedDependencies, assertVersions, isObject, readTrackedJson,
   validateProject, type NpmProject,
 } from "./npm-project.ts";
-import { runRepair, type RepairResult } from "./repair-flow.ts";
+import { runRepair, type RepairResult } from "../repair-flow.ts";
 import { readUpdates } from "./npm-outdated.ts";
 import { dependencySections, isAllowedUpdate, policyFromEnvironment, simpleVersionSpec, type OutdatedUpdate, type UpdatePolicy } from "./npm-policy.ts";
 

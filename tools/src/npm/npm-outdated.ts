@@ -1,7 +1,7 @@
 import * as semver from "semver";
 import { readFileSync, writeFileSync } from "node:fs";
-import { isObject, type JsonObject } from "./json.ts";
-import type { IssueCandidate } from "./issue-candidates.ts";
+import { isObject, type JsonObject } from "../json.ts";
+import type { IssueCandidate } from "../github/issue/issue-candidates.ts";
 import { dependencySections, simpleVersionSpec, type OutdatedUpdate, type UpdatePolicy } from "./npm-policy.ts";
 
 export type OutdatedPlan = { updates: OutdatedUpdate[]; issues: IssueCandidate[] };

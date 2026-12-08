@@ -1,7 +1,5 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { issueMarker, readCandidates, type IssueCandidate } from "./issue-candidates.ts";
-import { isObject } from "./json.ts";
+import { issueMarker, type IssueCandidate } from "./issue-candidates.ts";
+import { isObject } from "../../json.ts";
 
 type Fetch = typeof fetch;
 
@@ -63,17 +61,5 @@ export async function publishIssues(
     });
     existing.add(marker);
     console.log(`Issueを作成: ${candidate.project} ${candidate.package} ${candidate.identifier}`);
-  }
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  try {
-    const [file, project] = process.argv.slice(2);
-    if (!file || !project) throw new Error("Issue候補ファイルと対象プロジェクトを指定してください。");
-    await publishIssues(readCandidates(file, project), process.env.GITHUB_API_URL ?? "", process.env.GITHUB_REPOSITORY ?? "",
-      process.env.GITHUB_TOKEN ?? "");
-  } catch (error) {
-    console.error(`エラー: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
   }
 }

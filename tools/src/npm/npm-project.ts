@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { assertChanges, assertRegularTrackedFile, git, root, trackedProjectFiles } from "./git-repository.ts";
-import { isObject, type JsonObject } from "./json.ts";
+import { assertChanges, assertRegularTrackedFile, git, root, trackedProjectFiles } from "../git/git-repository.ts";
+import { isObject, type JsonObject } from "../json.ts";
 import { dependencySections, isAllowedUpdate, simpleVersionSpec, type UpdatePolicy } from "./npm-policy.ts";
 
-export { isObject, type JsonObject } from "./json.ts";
+export { isObject, type JsonObject } from "../json.ts";
 
 export function readObject(file: string): JsonObject {
   const value: unknown = JSON.parse(readFileSync(file, "utf8"));

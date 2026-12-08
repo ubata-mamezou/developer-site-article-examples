@@ -8,18 +8,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
-import { assertTestsRan, parseAuditResult } from "./npm-commands.ts";
+import { assertTestsRan, parseAuditResult } from "../src/npm/npm-commands.ts";
 import { setupMockNpm } from "./mock-npm-setup.ts";
-import { runRepair, type RepairSteps } from "./repair-flow.ts";
-import { issueMarker, readCandidates, writeCandidates, type IssueCandidate } from "./issue-candidates.ts";
-import { publishIssues } from "./issue-publisher.ts";
-import { findAuditIssues } from "./npm-audit-issues.ts";
-import { planOutdated } from "./npm-outdated.ts";
-import { assertManifestChanges } from "./npm-project.ts";
-import { assertNoNewVulnerabilities, auditFindings } from "./npm-audit-policy.ts";
-import { assertAuditableLock, closeResolved } from "./issue-close.ts";
+import { runRepair, type RepairSteps } from "../src/repair-flow.ts";
+import { issueMarker, readCandidates, writeCandidates, type IssueCandidate } from "../src/github/issue/issue-candidates.ts";
+import { publishIssues } from "../src/github/issue/issue-publisher.ts";
+import { findAuditIssues } from "../src/npm/npm-audit-issues.ts";
+import { planOutdated } from "../src/npm/npm-outdated.ts";
+import { assertManifestChanges } from "../src/npm/npm-project.ts";
+import { assertNoNewVulnerabilities, auditFindings } from "../src/npm/npm-audit-policy.ts";
+import { assertAuditableLock, closeResolved } from "../src/github/issue/issue-close.ts";
 
-const script = fileURLToPath(new URL("./audit-fix.ts", import.meta.url));
+const script = fileURLToPath(new URL("../src/cli/audit-fix.ts", import.meta.url));
 
 test("監査結果とIssueの脆弱性IDを照合し解消分のみクローズする", async () => {
   const commit = "a".repeat(40);
@@ -97,6 +97,65 @@ function fixture() {
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base");
   return { temp, repo, git, cleanup: () => rmSync(temp, { recursive: true, force: true }) };
 }
+
+test("監査検証CLIはlockfileと監査結果の異常を拒否する", () => {
+  const f = fixture();
+  try {
+    const inputCli = fileURLToPath(new URL("../src/cli/validate-audit-input.ts", import.meta.url));
+    const reportCli = fileURLToPath(new URL("../src/cli/validate-audit-report.ts", import.meta.url));
+    const reportFile = path.join(f.temp, "audit-report.json");
+    const run = (cli: string, ...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], { cwd: f.repo, encoding: "utf8" });
+    const valid = { auditReportVersion: 2, metadata: { vulnerabilities: { total: 0 } }, vulnerabilities: {} };
+
+    assert.equal(run(inputCli, "project").status, 0);
+    writeFileSync(reportFile, JSON.stringify(valid));
+    assert.equal(run(reportCli, "project", reportFile, "0").status, 0);
+    writeFileSync(reportFile, JSON.stringify({
+      auditReportVersion: 2, metadata: { vulnerabilities: { total: 1 } },
+      vulnerabilities: { example: { nodes: ["node_modules/example"], via: [
+        { source: 123, title: "test", url: "https://github.com/advisories/GHSA-abcd-efgh-ijkl" },
+      ] } },
+    }));
+    assert.equal(run(reportCli, "project", reportFile, "1").status, 0);
+    writeFileSync(reportFile, JSON.stringify(valid));
+    const inconsistent = run(reportCli, "project", reportFile, "1");
+    assert.notEqual(inconsistent.status, 0);
+    assert.match(inconsistent.stderr, /不整合/);
+    writeFileSync(reportFile, JSON.stringify({ ...valid, vulnerabilities: { broken: {} } }));
+    const malformed = run(reportCli, "project", reportFile, "0");
+    assert.notEqual(malformed.status, 0);
+    assert.match(malformed.stderr, /脆弱性一覧が不正/);
+    writeFileSync(path.join(f.repo, "project", "package-lock.json"), '{"lockfileVersion":3,"packages":{"":{},"node_modules/foo":{}}}');
+    const badLock = run(inputCli, "project");
+    assert.notEqual(badLock.status, 0);
+    assert.match(badLock.stderr, /監査できない依存関係/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("IssueクローズCLIは不正な監査結果や接続情報を拒否する", () => {
+  const f = fixture();
+  try {
+    const cli = fileURLToPath(new URL("../src/cli/close-issues.ts", import.meta.url));
+    const reportFile = path.join(f.temp, "audit-report.json");
+    const run = () => spawnSync(process.execPath, [cli, reportFile, "project", "a".repeat(40), "main"], {
+      cwd: f.repo, encoding: "utf8",
+      env: { ...process.env, GITHUB_API_URL: "", GITHUB_REPOSITORY: "", GITHUB_TOKEN: "" },
+    });
+    writeFileSync(reportFile, "[]");
+    const malformed = run();
+    assert.notEqual(malformed.status, 0);
+    assert.match(malformed.stderr, /npm監査のJSONが不正/);
+    writeFileSync(reportFile, "{}");
+    const missingCredentials = run();
+    assert.notEqual(missingCredentials.status, 0);
+    assert.match(missingCredentials.stderr, /GitHub APIの接続情報/);
+  } finally {
+    f.cleanup();
+  }
+});
 
 type Fixture = ReturnType<typeof fixture>;
 
@@ -203,7 +262,7 @@ test("試行用の統合は複数ブランチをmainに反映して削除し、�
       writeFileSync(path.join(dir, "audit-branch.json"), JSON.stringify({ project, branch, commit }));
     }
     f.git("switch", "--detach", base);
-    const script = fileURLToPath(new URL("./audit-branches.ts", import.meta.url));
+    const script = fileURLToPath(new URL("../src/cli/audit-branches.ts", import.meta.url));
     const env = { ...process.env, GITHUB_SHA: base, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
     const firstRecord = path.join(records, "project", "audit-branch.json");
     const originalRecord = readFileSync(firstRecord, "utf8");
@@ -262,7 +321,7 @@ test("試行用統合では成果物なしは変更なし、誤ったブラン�
   try {
     const records = path.join(f.temp, "records");
     mkdirSync(records);
-    const script = fileURLToPath(new URL("./audit-branches.ts", import.meta.url));
+    const script = fileURLToPath(new URL("../src/cli/audit-branches.ts", import.meta.url));
     const env = { ...process.env, GITHUB_SHA: f.git("rev-parse", "HEAD").trim(),
       GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
     const empty = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
@@ -305,7 +364,7 @@ test("ブランチ削除が失敗した場合はmainに反映済みであるこ�
     const records = path.join(f.temp, "records");
     mkdirSync(records);
     writeFileSync(path.join(records, "audit-branch.json"), JSON.stringify({ project: "project", branch, commit }));
-    const script = fileURLToPath(new URL("./audit-branches.ts", import.meta.url));
+    const script = fileURLToPath(new URL("../src/cli/audit-branches.ts", import.meta.url));
     const env = { ...process.env, GITHUB_SHA: base, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1" };
     const merged = spawnSync(process.execPath, [script, "merge", records], { cwd: f.repo, encoding: "utf8", env });
     assert.equal(merged.status, 0, merged.stderr);
@@ -331,7 +390,7 @@ test("並列プロジェクト間でIssue候補が取り違えられた場合は
     writeCandidates(file, [candidate]);
     assert.deepEqual(readCandidates(file, "mcp-server_http"), [candidate]);
     assert.throws(() => readCandidates(file, "mcp-agent-bridge"), /対象外のプロジェクト/);
-    const publisher = fileURLToPath(new URL("./issue-publisher.ts", import.meta.url));
+    const publisher = fileURLToPath(new URL("../src/cli/publish-issues.ts", import.meta.url));
     const result = spawnSync(process.execPath, [publisher, file, "mcp-agent-bridge"], {
       cwd: f.repo, encoding: "utf8",
       env: { ...process.env, GITHUB_API_URL: "", GITHUB_REPOSITORY: "", GITHUB_TOKEN: "" },
@@ -766,7 +825,7 @@ test("模擬レジストリの検査結果からIssueと更新候補を作る", 
     setupMockNpm(bin);
     const issues = path.join(f.temp, "issues.json");
     const updates = path.join(f.temp, "updates.json");
-    const scanner = fileURLToPath(new URL("./npm-inspect.ts", import.meta.url));
+    const scanner = fileURLToPath(new URL("../src/cli/npm-inspect.ts", import.meta.url));
     const result = spawnSync(process.execPath, [scanner, "project", issues, updates], {
       cwd: f.repo, encoding: "utf8",
       env: {
@@ -780,6 +839,7 @@ test("模擬レジストリの検査結果からIssueと更新候補を作る", 
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(updates, "utf8")), [{ package: "library", current: "1.2.3", target: "1.2.4" }]);
     assert.deepEqual(readCandidates(issues).map((item) => item.identifier), ["major-2", "minor-1.3"]);
+    assert.equal(readFileSync(path.join(f.temp, "outputs"), "utf8"), "issues=true\n");
   } finally {
     f.cleanup();
   }
@@ -862,10 +922,13 @@ test("正常なパッチバージョンとlockfile差分を適用する", () => 
     assert.equal(prepared.status, 0, prepared.stderr);
     writeFileSync(manifest, originalManifest);
     writeFileSync(lock, originalLock);
-    for (const file of ["audit-fix.ts", "git-repository.ts", "json.ts", "npm-policy.ts", "npm-project.ts", "npm-apply.ts"]) {
-      copyFileSync(path.join(path.dirname(script), file), path.join(f.temp, file));
+    const sourceDir = path.resolve(path.dirname(script), "..");
+    for (const file of ["cli/audit-fix.ts", "git/git-repository.ts", "json.ts", "npm/npm-policy.ts", "npm/npm-project.ts", "npm/npm-apply.ts"]) {
+      const destination = path.join(f.temp, file);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      copyFileSync(path.join(sourceDir, file), destination);
     }
-    const isolatedScript = path.join(f.temp, "audit-fix.ts");
+    const isolatedScript = path.join(f.temp, "cli", "audit-fix.ts");
     const result = spawnSync(process.execPath, [isolatedScript, "apply", "project", patch], {
       cwd: f.repo,
       encoding: "utf8",
@@ -1059,7 +1122,7 @@ test("workspacesを定義するプロジェクト自身を拒否する", () => {
       '{"name":"example","version":"1.0.0","workspaces":["packages/*"],"scripts":{"build":"build","test":"test"}}\n');
     f.git("add", "project/package.json");
     f.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "workspaces");
-    const scanner = fileURLToPath(new URL("./npm-inspect.ts", import.meta.url));
+    const scanner = fileURLToPath(new URL("../src/cli/npm-inspect.ts", import.meta.url));
     const bin = path.join(f.temp, "bin");
     setupMockNpm(bin);
     const inspected = spawnSync(process.execPath, [

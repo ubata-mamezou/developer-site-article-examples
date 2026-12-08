@@ -1,8 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { assertChanges, git } from "./git-repository.ts";
-import { isObject } from "./json.ts";
+import { assertChanges, git } from "../git/git-repository.ts";
+import { isObject } from "../json.ts";
 
 type Branch = { project: string; branch: string; commit: string };
 const sha = /^[a-f0-9]{40}$/;
@@ -83,21 +82,11 @@ function deleteBranches(items: Branch[]): void {
   }
 }
 
-function run(): void {
-  const [mode, input] = process.argv.slice(2);
+export function runAuditBranches(mode: string, input: string, base: string): void {
   if (mode !== "merge" && mode !== "delete") throw new Error("不明なモードです。");
   if (!input) throw new Error("ブランチ成果物のディレクトリが必要です。");
   const items = fromArtifacts(input);
   if (!items.length) return console.log("統合するブランチはありません。");
-  if (mode === "merge") merge(items, process.env.GITHUB_SHA ?? "");
+  if (mode === "merge") merge(items, base);
   else deleteBranches(items);
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  try {
-    run();
-  } catch (error) {
-    console.error(`エラー: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-  }
 }

@@ -58,7 +58,7 @@ jobs:
       - name: Merge created audit-fix branches
         run: |
           mkdir -p "$RUNNER_TEMP/audit-branches"
-          node tools/src/audit-branches.ts merge "$RUNNER_TEMP/audit-branches"
+          node tools/src/cli/audit-branches.ts merge "$RUNNER_TEMP/audit-branches"
 
   delete-auto-fixes:
     name: Delete merged audit-fix branches
@@ -86,7 +86,7 @@ jobs:
       - name: 統合済みブランチを削除
         run: |
           mkdir -p "$RUNNER_TEMP/audit-branches"
-          node tools/src/audit-branches.ts delete "$RUNNER_TEMP/audit-branches"
+          node tools/src/cli/audit-branches.ts delete "$RUNNER_TEMP/audit-branches"
 
   reconcile-after-merge:
     name: マージ後の解消済みIssueを回収

@@ -71,7 +71,7 @@ jobs:
           PROJECT: ${{ inputs.project }}
           AUTO_MINOR: ${{ inputs.auto-minor }}
           AUTO_PATCH: ${{ inputs.auto-patch }}
-        run: node tools/src/audit-fix.ts apply "$PROJECT" "$RUNNER_TEMP/audit-fix/audit-fix.patch"
+        run: node tools/src/cli/audit-fix.ts apply "$PROJECT" "$RUNNER_TEMP/audit-fix/audit-fix.patch"
       - name: コミットを作成
         id: candidate
         env:

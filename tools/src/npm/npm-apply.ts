@@ -1,4 +1,4 @@
-import { applyPatch, assertChanges, assertUnchangedFileModes } from "./git-repository.ts";
+import { applyPatch, assertChanges, assertUnchangedFileModes } from "../git/git-repository.ts";
 import { assertManifestChanges, assertUpdatedDependencies, assertVersions, nextPatch, projectFiles, readTrackedJson } from "./npm-project.ts";
 import { policyFromEnvironment } from "./npm-policy.ts";
 

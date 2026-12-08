@@ -96,7 +96,7 @@ jobs:
       - name: 模擬npmを準備
         if: inputs.test-run
         run: |
-          node tools/src/mock-npm-setup.ts "$RUNNER_TEMP/audit-fix-mock-bin"
+          node tools/test/mock-npm-setup.ts "$RUNNER_TEMP/audit-fix-mock-bin"
           echo "$RUNNER_TEMP/audit-fix-mock-bin" >> "$GITHUB_PATH"
           echo "テスト実行: 指定projectを無視し、専用フィクスチャを使用します。"
       - name: 脆弱性とoutdatedの候補を作成
@@ -109,7 +109,7 @@ jobs:
           NPM_CONFIG_AUDIT_LEVEL: "info"
           AUTO_MINOR: ${{ inputs.auto-minor }}
           AUTO_PATCH: ${{ inputs.auto-patch }}
-        run: node tools/src/npm-inspect.ts "$PROJECT" "$RUNNER_TEMP/audit-issues.json" "$RUNNER_TEMP/outdated-plan.json"
+        run: node tools/src/cli/npm-inspect.ts "$PROJECT" "$RUNNER_TEMP/audit-issues.json" "$RUNNER_TEMP/outdated-plan.json"
       - name: テスト用の空の更新候補を準備
         if: inputs.test-run
         run: echo '[]' > "$RUNNER_TEMP/outdated-plan.json"
@@ -131,7 +131,7 @@ jobs:
           NPM_CONFIG_AUDIT_LEVEL: "info"
           AUTO_MINOR: ${{ inputs.auto-minor }}
           AUTO_PATCH: ${{ inputs.auto-patch }}
-        run: node tools/src/audit-fix.ts prepare "$PROJECT" "$RUNNER_TEMP/audit-fix.patch" "$RUNNER_TEMP/outdated-plan.json"
+        run: node tools/src/cli/audit-fix.ts prepare "$PROJECT" "$RUNNER_TEMP/audit-fix.patch" "$RUNNER_TEMP/outdated-plan.json"
       - name: 差分を保存
         id: patch-artifact
         if: steps.repair.outputs.changed == 'true'
@@ -194,7 +194,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PROJECT: ${{ inputs.project }}
-        run: node tools/src/issue-publisher.ts "$RUNNER_TEMP/audit-issues/audit-issues.json" "$PROJECT"
+        run: node tools/src/cli/publish-issues.ts "$RUNNER_TEMP/audit-issues/audit-issues.json" "$PROJECT"
 
   reconcile:
     name: 既定ブランチの解消済みIssueを回収

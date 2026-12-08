@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { root } from "./git-repository.ts";
-import { isObject, type JsonObject } from "./json.ts";
+import { root } from "../git/git-repository.ts";
+import { isObject, type JsonObject } from "../json.ts";
 
 type CommandResult = {
   stdout: string;

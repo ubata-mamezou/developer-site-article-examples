@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { isObject } from "./json.ts";
+import { isObject } from "../../json.ts";
 
 export type IssueCandidate = {
   kind: "vulnerability" | "outdated";
