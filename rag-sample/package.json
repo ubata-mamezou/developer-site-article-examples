@@ -1,6 +1,6 @@
 {
   "name": "rag-sample",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "LLMを使ったサンプル",
   "keywords": [
     "llm"
@@ -21,7 +21,7 @@
     "test:local": "node --import tsx --test"
   },
   "dependencies": {
-    "@google/genai": "3.6.1",
+    "@google/genai": "3.7.0",
     "dotenv": "18.0.10",
     "ts-node": "^10.9.2"
   },
