@@ -1,6 +1,6 @@
 {
   "name": "mcp-auth",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "MCP Streamable HTTP server with Bearer authentication",
   "main": "dist/index.js",
   "type": "module",
@@ -25,7 +25,7 @@
   "dependencies": {
     "@modelcontextprotocol/express": "2.0.2",
     "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "express": "5.3.0",
     "zod": "4.6.7"
   },
