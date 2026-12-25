@@ -1,6 +1,6 @@
 {
   "name": "mcp-agent-bridge",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,6 @@
   "devDependencies": {
     "@types/express": "5.0.6",
     "@types/node": "26.6.12",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
